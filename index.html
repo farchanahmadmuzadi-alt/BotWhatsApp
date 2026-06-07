@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Stellar Guardian - Pro Edition</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+</head>
+<body style="margin:0;overflow:hidden;background:#05070a; font-family: sans-serif;">
+<canvas id="c"></canvas>
+
+<script>
+const c = document.getElementById("c");
+const ctx = c.getContext("2d");
+let w, h;
+
+function resize() {
+    w = c.width = window.innerWidth;
+    h = c.height = window.innerHeight;
+}
+window.onresize = resize;
+resize();
+
+// ===== GAME STATE =====
+let player = { x: w/2, y: h-150, hp: 10, maxHp: 10, size: 20 };
+let bullets = [], enemies = [], particles = [];
+let score = 0;
+let cooldown = 0;
+let shake = 0;
+let frame = 0;
+
+// ===== CONTROLS =====
+let joy = { x: 100, y: h-120, dx: 0, dy: 0, active: false, tid: null };
+let skill = { x: w-100, y: h-120, r: 50 };
+
+// ===== TOUCH EVENTS =====
+c.addEventListener("touchstart", e => {
+    for(let t of e.changedTouches) {
+        if(t.clientX < w/2) {
+            joy.active = true;
+            joy.tid = t.identifier;
+            joy.x = t.clientX; joy.y = t.clientY;
+        } else if(Math.hypot(t.clientX-skill.x, t.clientY-skill.y) < skill.r + 20) {
+            useSkill();
+        }
+    }
+});
+
+c.addEventListener("touchmove", e => {
+    for(let t of e.changedTouches) {
+        if(t.identifier === joy.tid) {
+            joy.dx = t.clientX - joy.x;
+            joy.dy = t.clientY - joy.y;
+            const dist = Math.hypot(joy.dx, joy.dy);
+            if(dist > 50) { // Limit joystick range
+                joy.dx = (joy.dx/dist) * 50;
+                joy.dy = (joy.dy/dist) * 50;
+            }
+        }
+    }
+    e.preventDefault();
+}, {passive: false});
+
+c.addEventListener("touchend", e => {
+    for(let t of e.changedTouches) {
+        if(t.identifier === joy.tid) {
+            joy.active = false;
+            joy.dx = 0; joy.dy = 0;
+        }
+    }
+});
+
+// ===== SYSTEMS =====
+function spawnParticle(x, y, color, count=8) {
+    for(let i=0; i<count; i++) {
+        particles.push({
+            x, y, 
+            vx: (Math.random()-0.5)*10, 
+            vy: (Math.random()-0.5)*10, 
+            life: 1.0, 
+            color: color
+        });
+    }
+}
+
+function useSkill() {
+    if(cooldown > 0) return;
+    cooldown = 300;
+    shake = 20;
+    enemies.forEach(e => {
+        spawnParticle(e.x, e.y, "#ff4d4d", 15);
+        score += 15;
+    });
+    enemies = [];
+}
+
+function shoot() {
+    bullets.push({ x: player.x, y: player.y - 20, dy: -12, power: 1 });
+}
+setInterval(() => { if(player.hp > 0) shoot(); }, 200);
+
+// Enemy spawner with scaling difficulty
+function spawnEnemy() {
+    if(player.hp <= 0) return;
+    const speed = 3 + (score/500);
+    enemies.push({ x: Math.random()*w, y: -50, speed: speed, r: 15 + Math.random()*15 });
+    setTimeout(spawnEnemy, Math.max(200, 800 - (score/20)));
+}
+spawnEnemy();
+
+// ===== MAIN LOOP =====
+function update() {
+    if(player.hp <= 0) return;
+
+    frame++;
+    if(shake > 0) shake *= 0.9;
+    if(cooldown > 0) cooldown--;
+
+    // Move Player
+    player.x += joy.dx * 0.15;
+    player.y += joy.dy * 0.15;
+    player.x = Math.max(20, Math.min(w-20, player.x));
+    player.y = Math.max(50, Math.min(h-50, player.y));
+
+    // Update Bullets
+    bullets.forEach((b, i) => {
+        b.y += b.dy;
+        if(b.y < -50) bullets.splice(i, 1);
+    });
+
+    // Update Particles
+    particles.forEach((p, i) => {
+        p.x += p.vx; p.y += p.vy;
+        p.life -= 0.02;
+        if(p.life <= 0) particles.splice(i, 1);
+    });
+
+    // Update Enemies
+    enemies.forEach((e, ei) => {
+        e.y += e.speed;
+        
+        // Collision with player
+        if(Math.hypot(e.x - player.x, e.y - player.y) < e.r + 15) {
+            enemies.splice(ei, 1);
+            player.hp--;
+            shake = 10;
+            spawnParticle(player.x, player.y, "cyan", 20);
+        }
+
+        // Collision with bullets
+        bullets.forEach((b, bi) => {
+            if(Math.hypot(e.x - b.x, e.y - b.y) < e.r + 5) {
+                spawnParticle(e.x, e.y, "#ff4d4d");
+                enemies.splice(ei, 1);
+                bullets.splice(bi, 1);
+                score += 10;
+                shake = 2;
+            }
+        });
+
+        if(e.y > h + 50) {
+            enemies.splice(ei, 1);
+            player.hp--;
+        }
+    });
+}
+
+function draw() {
+    ctx.save();
+    // Screen Shake effect
+    if(shake > 0) ctx.translate(Math.random()*shake - shake/2, Math.random()*shake - shake/2);
+
+    // Background
+    ctx.fillStyle = "#05070a";
+    ctx.fillRect(0, 0, w, h);
+    
+    // Space Dust (Atmosphere)
+    ctx.fillStyle = "white";
+    for(let i=0; i<20; i++) {
+        let sy = (frame * 2 + i * 100) % h;
+        ctx.globalAlpha = 0.2;
+        ctx.fillRect((i*137)%w, sy, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // Particles
+    particles.forEach(p => {
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, 4, 4);
+    });
+    ctx.globalAlpha = 1;
+
+    // Player (Ship Design)
+    if(player.hp > 0) {
+        ctx.shadowBlur = 15; ctx.shadowColor = "cyan";
+        ctx.fillStyle = "cyan";
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y - 25);
+        ctx.lineTo(player.x - 20, player.y + 15);
+        ctx.lineTo(player.x, player.y + 5);
+        ctx.lineTo(player.x + 20, player.y + 15);
+        ctx.closePath();
+        ctx.fill();
+        // Engine Glow
+        ctx.fillStyle = "white";
+        ctx.fillRect(player.x-2, player.y+10 + Math.random()*5, 4, 10);
+    }
+
+    // Bullets
+    ctx.shadowBlur = 10; ctx.shadowColor = "#ffd93d";
+    ctx.fillStyle = "#ffd93d";
+    bullets.forEach(b => ctx.fillRect(b.x-2, b.y, 4, 15));
+    ctx.shadowBlur = 0;
+
+    // Enemies
+    ctx.fillStyle = "#ff4d4d";
+    enemies.forEach(e => {
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r, 0, Math.PI*2);
+        ctx.fill();
+        // Eye of enemy
+        ctx.fillStyle = "black";
+        ctx.fillRect(e.x-5, e.y-2, 10, 2);
+        ctx.fillStyle = "#ff4d4d";
+    });
+
+    ctx.restore();
+
+    // UI - HUD
+    drawUI();
+
+    requestAnimationFrame(() => { update(); draw(); });
+}
+
+function drawUI() {
+    // HP Bar
+    ctx.fillStyle = "rgba(255,255,255,0.1)";
+    ctx.roundRect(20, 20, 200, 15, 5);
+    ctx.fill();
+    let hpW = (player.hp / player.maxHp) * 200;
+    ctx.fillStyle = player.hp < 3 ? "#ff4d4d" : "cyan";
+    ctx.roundRect(20, 20, Math.max(0, hpW), 15, 5);
+    ctx.fill();
+
+    // Score
+    ctx.fillStyle = "white";
+    ctx.font = "bold 24px Arial";
+    ctx.textAlign = "right";
+    ctx.fillText(score, w - 20, 40);
+
+    // Controls
+    ctx.globalAlpha = 0.4;
+    // Joystick Base
+    ctx.beginPath(); ctx.arc(joy.x, joy.y, 50, 0, Math.PI*2);
+    ctx.strokeStyle = "white"; ctx.lineWidth = 2; ctx.stroke();
+    // Joystick Handle
+    ctx.beginPath(); ctx.arc(joy.x + joy.dx, joy.y + joy.dy, 25, 0, Math.PI*2);
+    ctx.fillStyle = "white"; ctx.fill();
+
+    // Skill Button
+    ctx.beginPath(); ctx.arc(skill.x, skill.y, skill.r, 0, Math.PI*2);
+    ctx.fillStyle = cooldown > 0 ? "#333" : "#4d79ff"; ctx.fill();
+    ctx.strokeStyle = "white"; ctx.stroke();
+    ctx.fillStyle = "white"; ctx.textAlign = "center";
+    ctx.fillText("BOOM", skill.x, skill.y + 10);
+    
+    if(cooldown > 0) {
+        ctx.beginPath();
+        ctx.moveTo(skill.x, skill.y);
+        ctx.arc(skill.x, skill.y, skill.r, -Math.PI/2, -Math.PI/2 + (cooldown/300)*Math.PI*2);
+        ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    if(player.hp <= 0) {
+        ctx.fillStyle = "rgba(0,0,0,0.8)";
+        ctx.fillRect(0,0,w,h);
+        ctx.fillStyle = "white";
+        ctx.font = "40px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("GAME OVER", w/2, h/2);
+        ctx.font = "20px Arial";
+        ctx.fillText("Tap to Restart", w/2, h/2 + 50);
+    }
+}
+
+c.addEventListener("click", () => {
+    if(player.hp <= 0) location.reload();
+});
+
+draw();
+</script>
+</body>
+</html>
